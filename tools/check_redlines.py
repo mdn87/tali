@@ -56,6 +56,14 @@ def identifier(value):
     return value
 
 
+def validate_pins(pins):
+    require(isinstance(pins, dict) and set(pins) == {"scope", "pairs", "subjects"}
+            and isinstance(pins["pairs"], dict) and isinstance(pins["subjects"], dict)
+            and pins["pairs"].keys() <= pins["subjects"].keys(), "Invalid pin file.")
+    for value in (pins["scope"], *pins["subjects"].values(), *pins["pairs"].values()):
+        require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value), "Invalid pin.")
+
+
 def edit_signature(before, after):
     """Compare the entire changed span. Different edits can share a rule ID."""
     left, right = before.split(), after.split()
@@ -86,6 +94,9 @@ def protected(source, draft, approved, cfg, doc, skeleton):
 
 
 def inspect(manifest, *, pins=None, holdout=None):
+    require((pins is None) == (holdout is None), "Expected both pins and a held-out source.")
+    if pins is not None:
+        validate_pins(pins)
     root = manifest.resolve().parent
     data = read(manifest)
     require(set(data) == {"voice", "profile", "audience", "coverage", "rows"}, "Unexpected round fields.")
@@ -118,9 +129,15 @@ def inspect(manifest, *, pins=None, holdout=None):
     def identity(path):
         return digest(fidelity.squash(fidelity.read(str(path))).encode())
 
+    # Shared phrases may only apply to a subset of documents. A phrase
+    # declared for a specific document must still occur in that source.
+    for doc, phrases in cfg.get("fidelity", {}).get("documents", {}).items():
+        text = fidelity.matchable(fidelity.read(str(source_file(doc))))
+        require(isinstance(phrases, list) and all(
+            isinstance(p, str) and p.strip() and fidelity.contains(*text, fidelity.squash(p))
+            for p in phrases), "Check document-specific fidelity declarations.")
+
     if pins is not None:
-        require(set(pins) == {"scope", "pairs", "subjects"} and isinstance(pins["pairs"], dict),
-                "Invalid pin file.")
         held = identity(source_file(holdout))
     pairs, checks = {}, {}
     blocked, disallowed = set(), set()
@@ -162,6 +179,7 @@ def inspect(manifest, *, pins=None, holdout=None):
         if pins is not None and (scope != pins["scope"] or pins["pairs"].get(rid) != pair):
             checks[rid] = "changed revision"
             blocked.add(rule)
+            disallowed.add(source_id)
         elif not items:
             checks[rid] = "no mechanical anchors"
             disallowed.add(source_id)

@@ -99,6 +99,40 @@ class RedlineTest(unittest.TestCase):
         self.assertEqual(result["review_only"], [])
         self.assertEqual(result["independent_sources"]["remove-preamble"], 1)
 
+    def test_drift_disqualifies_the_document_for_other_rules(self):
+        for n in (1, 2):
+            shutil.copyfile(self.root / f"draft/{n}.md", self.root / f"draft/second-{n}.md")
+            self.rows.append({**self.rows[n - 1], "id": f"S{n}", "rule": "second",
+                              "draft": f"draft/second-{n}.md"})
+        self.write_round()
+        self.capture()
+        self.assertIn("second", self.check()["review_only"])
+        self.put("draft/1.md", "Item 1 waits 25 seconds.")
+        result = self.check()
+        self.assertEqual(result["review_only"], [])
+        self.assertEqual(result["checks"]["S1"], "mixed document")
+
+    def test_stale_protected_phrase_stops_capture(self):
+        cfg = json.loads((self.root / "tali.fidelity.json").read_bytes())
+        cfg["fidelity"] = {"documents": {"1.md": ["Please note."], "2.md": ["Please note."]}}
+        self.put("tali.fidelity.json", json.dumps(cfg))
+        with self.assertRaises(check_fidelity.ConfigError):
+            check_fidelity.check(check_fidelity.load_config(str(self.root / "tali.fidelity.json")))
+        self.invoke("--capture", expected=2)
+        cfg["fidelity"] = {"all": ["unrelated shared term"], "documents": {"1.md": ["waits"]}}
+        self.put("tali.fidelity.json", json.dumps(cfg))
+        self.capture()
+        self.assertEqual(self.check()["review_only"], ["remove-preamble"])
+
+    def test_invalid_pins_cannot_trigger_capture_or_emit_new_evidence(self):
+        self.capture()
+        valid = json.loads(self.pins.read_bytes())
+        for invalid in (None, False, [], {}, {**valid, "pairs": {"R1": None}},
+                        {**valid, "scope": "bad"}, {**valid, "subjects": []}):
+            with self.subTest(pins=invalid):
+                self.put("pins.json", json.dumps(invalid))
+                self.check(expected=2)
+
     def test_fidelity_repair_cannot_be_labeled_style(self):
         for edit in ("Item 1 waits 26 seconds only when online.", "Item 1 waits 25 seconds.",
                      "Item 1 waits 25 seconds only when online. Add 5 seconds."):
