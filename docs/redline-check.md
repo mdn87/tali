@@ -29,7 +29,7 @@ Store a local `intake.json` beside `tali.fidelity.json`. The config supplies the
 }
 ```
 
-Include the other edits on each document. A fact correction, client convention, one-off phrasing, fidelity break, declined or mixed edit excludes the whole document from style evidence in this pilot. Record the class in lowercase as shown in the intake template. The status is approved, pending, withdrawn, declined or contradicted. Use opaque IDs without names or client details.
+Include the other edits on each document. Use a canonical relative path for every row, including excluded rows. An exclusion also applies to copies of the same source text. A fact correction, client convention, one-off phrasing, fidelity break, declined or mixed edit excludes the whole document from style evidence in this pilot. Record the class in lowercase as shown in the intake template. The status is approved, pending, withdrawn, declined or contradicted. Use opaque IDs without names or client details.
 
 ## Capture once and check again before comparison
 

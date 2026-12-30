@@ -124,7 +124,7 @@ def inspect(manifest, *, pins=None, holdout=None):
         held = identity(source_file(holdout))
     pairs, checks = {}, {}
     blocked, disallowed = set(), set()
-    seen = {}
+    seen, sources = {}, {}
     subjects = {}
     eligible = defaultdict(set)
     for row in rows:
@@ -135,16 +135,17 @@ def inspect(manifest, *, pins=None, holdout=None):
             require(seen[rid] == row, "Conflicting redline ID.")
             continue
         seen[rid] = row
-        subjects[rid] = signature([rule, row["document"]])
+        doc = row["document"]
+        source = source_file(doc)
+        source_id = sources[rid] = identity(source)
+        subjects[rid] = signature([rule, doc])
         require(row["class"] in CLASSES and row["status"] in STATES, "Unrecognized class or status.")
         if row["status"] in {"withdrawn", "contradicted", "declined"} or row["class"] == "declined":
             blocked.add(rule)
         if row["class"] != "voice-rule change" or row["status"] != "approved":
-            disallowed.add(row["document"])
+            disallowed.add(source_id)
             checks[rid] = "excluded"
             continue
-        doc = row["document"]
-        source = source_file(doc)
         draft = local(root, row["draft"])
         approved = local(root, str(Path(spec["dir"]) / doc))
         approval = local(root, row["approval"])
@@ -154,6 +155,7 @@ def inspect(manifest, *, pins=None, holdout=None):
         hashes = [digest(path.read_bytes()) for path in files]
         require(all(p.read_bytes().strip() for p in files), "Empty evidence file.")
         source_text, before, after = (fidelity.read(str(p)) for p in files[:3])
+        require(source_id == digest(fidelity.squash(source_text).encode()), "Source changed during check.")
         items = fidelity.parse_skeleton(str(skeleton))
         pair = signature([scope, row, hashes])
         pairs[rid] = pair
@@ -162,17 +164,17 @@ def inspect(manifest, *, pins=None, holdout=None):
             blocked.add(rule)
         elif not items:
             checks[rid] = "no mechanical anchors"
-            disallowed.add(doc)
+            disallowed.add(source_id)
         elif not protected(source_text, before, after, cfg, doc, items):
             checks[rid] = "fidelity change"
-            disallowed.add(doc)
+            disallowed.add(source_id)
         elif fidelity.squash(before) == fidelity.squash(after):
             checks[rid] = "unchanged"
-        elif pins is not None and identity(source) == held:
+        elif pins is not None and source_id == held:
             checks[rid] = "held out"
         else:
             checks[rid] = "matched"
-            eligible[rule].add((doc, identity(source), edit_signature(before, after)))
+            eligible[rule].add((source_id, edit_signature(before, after)))
         require(hashes == [digest(path.read_bytes()) for path in files], "Evidence changed during check.")
 
     require(scope == current_scope() and data == read(manifest), "Round changed during check.")
@@ -180,12 +182,12 @@ def inspect(manifest, *, pins=None, holdout=None):
         return {"scope": scope, "pairs": pairs, "subjects": subjects}
     require(pins["subjects"] == subjects, "Changed intake. Retain withdrawn rows and check revisions.")
     for row in rows:
-        if checks[row["id"]] == "matched" and row["document"] in disallowed:
+        if checks[row["id"]] == "matched" and sources[row["id"]] in disallowed:
             checks[row["id"]] = "mixed document"
     counts = {}
     inconsistent = set()
     for rule in sorted({row["rule"] for row in rows}):
-        edits = {(source_id, edit) for doc, source_id, edit in eligible[rule] if doc not in disallowed}
+        edits = {(key, edit) for key, edit in eligible[rule] if key not in disallowed}
         if len({edit for _, edit in edits}) > 1:
             inconsistent.add(rule)
         counts[rule] = len({source_id for source_id, _ in edits})

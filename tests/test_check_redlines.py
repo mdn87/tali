@@ -125,6 +125,20 @@ class RedlineTest(unittest.TestCase):
         self.capture()
         self.assertEqual(self.check()["review_only"], [])
 
+    def test_non_style_rows_must_use_canonical_paths_too(self):
+        self.rows.append({**self.rows[0], "id": "other", "rule": "terms",
+                          "class": "fact correction", "document": "./1.md"})
+        self.write_round()
+        self.invoke("--capture", expected=2)
+
+    def test_exclude_an_aliased_source_even_under_another_name(self):
+        shutil.copyfile(self.root / "source/1.md", self.root / "source/copy.md")
+        self.rows.append({**self.rows[0], "id": "other", "rule": "terms",
+                          "class": "mixed", "document": "copy.md"})
+        self.write_round()
+        self.capture()
+        self.assertEqual(self.check()["review_only"], [])
+
     def test_same_label_cannot_join_a_meaning_change_to_a_style_edit(self):
         self.put("draft/1.md", "Item 1 skips 25 seconds only when online.")
         self.capture()
