@@ -44,6 +44,7 @@ Or from a local clone: `/plugin marketplace add C:\path\to\tali`. While the repo
 | `build_site.py` | Assemble the multi-version site with the switcher, from git refs and voice directories. |
 | `build_pdf.py` | Render a page or one built version to PDF with headless Chrome, Edge, or Chromium (`--chrome PATH` if it is not on a usual path). |
 | `check_fidelity.py` | The fidelity check: exit 0 when every voice copy carries the source's code, URLs, numbers, declared phrases, and skeleton items; 1 on any break. Reads directories or git refs. |
+| `check_redlines.py` | [Check previously approved edits](docs/redline-check.md) for repeated style choices while excluding changed evidence and factual repairs. Optional, local and read-only. |
 | `check_tells.py` | The de-tell lint: `strip` findings fail (exit 1), `review` findings are for a human (`--strict` fails them too). |
 | `resolve_masq_profile.py` | Print the path of an installed masq profile so it can serve as a voice spec. |
 
