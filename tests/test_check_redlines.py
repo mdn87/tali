@@ -221,3 +221,51 @@ class RedlineTest(unittest.TestCase):
         result = self.invoke("--pins", self.pins, "--holdout", "guides/setup.md")
         self.assertEqual(result["checks"]["R1"], "fidelity change")
         self.assertEqual(result["review_only"], [])
+
+    def test_qualifier_class_bitemporal_cutoff_withdrawal_lineage_f11_and_f12(self):
+        # F02: qualifier counts as factual and never enters style examples.
+        self.rows[0]["class"] = "qualifier"
+        self.write_round(voice_version="v1.0")
+        self.capture()
+        res_q = self.check()
+        self.assertEqual(res_q["checks"]["R1"], "excluded")
+        self.assertEqual(res_q["review_only"], [])
+
+        # F06: bi-temporal cutoff requires BOTH effective_at and recorded_at <= as_of.
+        self.rows[0]["class"] = "voice-rule change"
+        self.rows[0]["effective_at"] = "2026-12-20T00:00:00Z"
+        self.rows[0]["recorded_at"] = "2026-12-20T00:00:00Z"
+        self.rows[1]["effective_at"] = "2026-12-19T00:00:00Z"
+        self.rows[1]["recorded_at"] = "2026-12-25T00:00:00Z"  # backdated after cutoff!
+        self.rows[2]["effective_at"] = "2026-12-20T00:00:00Z"
+        self.rows[2]["recorded_at"] = "2026-12-20T00:00:00Z"
+        self.write_round(voice_version="v1.0")
+        self.capture()
+        before_hashes = {
+            p.relative_to(self.root).as_posix(): check_redlines.digest(p.read_bytes())
+            for p in sorted(self.root.rglob("*"))
+            if p.is_file()
+        }
+        at_22 = self.invoke("--pins", self.pins, "--holdout", "3.md", "--as-of", "2026-12-22T00:00:00Z")
+        self.assertEqual(at_22["checks"]["R2"], "after cutoff")
+        self.assertEqual(at_22["review_only"], [])
+
+        # F06: withdrawal emits explicit withdrawal_lineage for downstream Masq invalidation.
+        self.rows[1]["status"] = "withdrawn"
+        self.write_round(voice_version="v1.0")
+        withdrawn = self.invoke("--pins", self.pins, "--holdout", "3.md", "--as-of", "2026-12-22T00:00:00Z")
+        self.assertEqual(withdrawn["withdrawal_lineage"]["withdrawn_ids"], ["R2"])
+        self.assertIn("remove-preamble", withdrawn["withdrawal_lineage"]["blocked_rules"])
+
+        # F11: negative authority-separation hash check (profile, audience, config, approvals, sources, finals unchanged).
+        for protected_rel in ("profile.md", "audience.md", "tali.fidelity.json", "review/1.md", "source/1.md", "final/1.md"):
+            self.assertEqual(
+                check_redlines.digest((self.root / protected_rel).read_bytes()),
+                before_hashes[protected_rel],
+            )
+
+        # F12: clean-room byte-absence check on pilot files.
+        for rel in ("tools/check_redlines.py", "docs/redline-check.md"):
+            content = (ROOT / rel).read_text(encoding="utf-8")
+            for forbidden in ("article-template.md", "03-style.md", "shareable-marketing-skills"):
+                self.assertNotIn(forbidden, content)
