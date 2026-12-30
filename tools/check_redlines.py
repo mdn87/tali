@@ -15,8 +15,8 @@ from pathlib import Path
 import check_fidelity as fidelity
 
 
-CLASSES = {"voice-rule change", "fact correction", "fidelity break", "one-off phrasing",
-           "client convention", "mixed", "declined"}
+CLASSES = {"voice-rule change", "fact correction", "qualifier", "fidelity break",
+           "one-off phrasing", "client convention", "mixed", "declined"}
 STATES = {"approved", "pending", "withdrawn", "declined", "contradicted"}
 
 
@@ -93,15 +93,27 @@ def protected(source, draft, approved, cfg, doc, skeleton):
     return automatic(draft) == automatic(approved) == automatic(source)
 
 
-def inspect(manifest, *, pins=None, holdout=None):
+def _parse_utc(value, label):
+    from datetime import datetime, timezone
+    require(isinstance(value, str) and value.strip(), f"Invalid {label}.")
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(dt.tzinfo is not None, f"{label} requires a timezone.")
+    return dt.astimezone(timezone.utc)
+
+
+def inspect(manifest, *, pins=None, holdout=None, as_of=None):
     require((pins is None) == (holdout is None), "Expected both pins and a held-out source.")
+    cutoff_dt = _parse_utc(as_of, "as_of") if as_of is not None else None
     if pins is not None:
         validate_pins(pins)
     root = manifest.resolve().parent
     data = read(manifest)
-    require(set(data) == {"voice", "profile", "audience", "coverage", "rows"}, "Unexpected round fields.")
+    allowed_round_keys = {"voice", "profile", "audience", "coverage", "rows", "voice_version"}
+    required_round_keys = {"voice", "profile", "audience", "coverage", "rows"}
+    require(required_round_keys <= set(data) <= allowed_round_keys, "Unexpected round fields.")
     require(data["coverage"] == "full", "Only full-coverage rounds are supported.")
     voice = identifier(data["voice"])
+    voice_version = identifier(data["voice_version"]) if "voice_version" in data else ""
     config = local(root, "tali.fidelity.json")
     read(config)  # also reject duplicate fields in the existing fidelity config
     cfg = fidelity.load_config(str(config))
@@ -115,7 +127,10 @@ def inspect(manifest, *, pins=None, holdout=None):
         paths = [config, local(root, data["profile"]), local(root, data["audience"])]
         require(len(set(paths)) == 3 and all(p.read_bytes().strip() for p in paths),
                 "Separate, nonempty config, voice profile and audience contract required.")
-        return signature([str(root), voice, [(str(p), digest(p.read_bytes())) for p in paths]])
+        scope_parts = [str(root), voice, [(str(p), digest(p.read_bytes())) for p in paths]]
+        if voice_version:
+            scope_parts.append(voice_version)
+        return signature(scope_parts)
 
     scope = current_scope()
 
@@ -141,11 +156,14 @@ def inspect(manifest, *, pins=None, holdout=None):
         held = identity(source_file(holdout))
     pairs, checks = {}, {}
     blocked, disallowed = set(), set()
+    withdrawn_ids = set()
     seen, sources = {}, {}
     subjects = {}
     eligible = defaultdict(set)
+    required_row_keys = {"id", "rule", "document", "draft", "approval", "class", "status"}
+    optional_row_keys = {"effective_at", "recorded_at"}
     for row in rows:
-        require(set(row) == {"id", "rule", "document", "draft", "approval", "class", "status"},
+        require(required_row_keys <= set(row) <= (required_row_keys | optional_row_keys),
                 "Unexpected redline fields.")
         rid, rule = identifier(row["id"]), identifier(row["rule"])
         if rid in seen:
@@ -157,8 +175,18 @@ def inspect(manifest, *, pins=None, holdout=None):
         source_id = sources[rid] = identity(source)
         subjects[rid] = signature([rule, doc])
         require(row["class"] in CLASSES and row["status"] in STATES, "Unrecognized class or status.")
+        if row["status"] == "withdrawn":
+            withdrawn_ids.add(rid)
         if row["status"] in {"withdrawn", "contradicted", "declined"} or row["class"] == "declined":
             blocked.add(rule)
+        # Bi-temporal cutoff (F06): admit row for style recurrence ONLY when BOTH effective_at and recorded_at <= cutoff.
+        eff_dt = _parse_utc(row["effective_at"], "effective_at") if "effective_at" in row else None
+        rec_dt = _parse_utc(row["recorded_at"], "recorded_at") if "recorded_at" in row else None
+        if cutoff_dt is not None and row["status"] != "withdrawn":
+            require(eff_dt is not None and rec_dt is not None, "Bi-temporal cutoff requires effective_at and recorded_at.")
+            if eff_dt > cutoff_dt or rec_dt > cutoff_dt:
+                checks[rid] = "after cutoff"
+                continue
         if row["class"] != "voice-rule change" or row["status"] != "approved":
             disallowed.add(source_id)
             checks[rid] = "excluded"
@@ -209,10 +237,20 @@ def inspect(manifest, *, pins=None, holdout=None):
         if len({edit for _, edit in edits}) > 1:
             inconsistent.add(rule)
         counts[rule] = len({source_id for source_id, _ in edits})
-    return {"checks": checks, "independent_sources": counts,
-            "inconsistent_edits": sorted(inconsistent),
-            "review_only": [rule for rule, count in counts.items()
-                            if rule not in blocked | inconsistent and count >= 2]}
+    return {
+        "checks": checks,
+        "independent_sources": counts,
+        "inconsistent_edits": sorted(inconsistent),
+        "review_only": [
+            rule for rule, count in counts.items()
+            if rule not in blocked | inconsistent and count >= 2
+        ],
+        "withdrawal_lineage": {
+            "scope": scope,
+            "withdrawn_ids": sorted(withdrawn_ids),
+            "blocked_rules": sorted(blocked),
+        },
+    }
 
 
 def main(argv=None):
@@ -222,11 +260,17 @@ def main(argv=None):
     mode.add_argument("--capture", action="store_true", help="Print revision pins for the reviewed intake")
     mode.add_argument("--pins", type=Path, help="Previously captured JSON pins")
     parser.add_argument("--holdout", help="Source document being considered, excluded from recurrence")
+    parser.add_argument("--as-of", dest="as_of", default=None, help="Optional bi-temporal UTC cutoff timestamp")
     args = parser.parse_args(argv)
     if bool(args.pins) != bool(args.holdout):
         parser.error("Use --pins and --holdout together.")
     try:
-        result = inspect(args.manifest, pins=read(args.pins) if args.pins else None, holdout=args.holdout)
+        result = inspect(
+            args.manifest,
+            pins=read(args.pins) if args.pins else None,
+            holdout=args.holdout,
+            as_of=args.as_of,
+        )
     except (OSError, LookupError, TypeError, AttributeError, ValueError, fidelity.ConfigError) as error:
         # Keep private source phrases and filenames out of error reports.
         message = str(error) if type(error) is ValueError else "Check local files, IDs and fidelity config."
