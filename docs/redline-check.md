@@ -44,7 +44,7 @@ The second command reads current evidence and excludes the proposed next source.
 
 ## Limits and rollback
 
-- Two distinct source texts must survive the same audience, profile and configuration check. Whitespace-only copies and repeated redlines count once. Verify independence and the meaning of the edit separately. A renamed revision with rewritten text can resemble a separate source.
+- Two distinct source texts must repeat the same edit and survive the same audience, profile and configuration check. Whitespace-only copies and repeated redlines count once. The checker strips shared leading and trailing words from each draft and final pair. It compares the complete remaining spans, including punctuation and case, without printing the wording. Different spans under one label appear in `inconsistent_edits` and suspend that rule. Check the meaning of each edit independently. Even two identical replacements can reverse meaning. A renamed revision with rewritten text can resemble a separate source.
 - Decline, contradiction or withdrawal suspends that rule. Retain the row ID and set its status immediately. A changed revision cannot inherit approval. Rerun before considering an example and discard previous reports. Do not restore older status records over withdrawals.
 - Checks cover mechanically testable skeleton items, declared phrases, numbers, code and URLs. They cannot establish author identity, verify the approval's meaning, detect every semantic change or prove the writing improved. Keep the ordinary fidelity, distinction and audience reviews.
 - Omit the check to return to the existing process. No training corpus, cross-workspace export or automatic reuse is created. Keep all local files under the original retention policy.

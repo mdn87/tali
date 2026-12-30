@@ -56,6 +56,18 @@ def identifier(value):
     return value
 
 
+def edit_signature(before, after):
+    """Compare the entire changed span. Different edits can share a rule ID."""
+    left, right = before.split(), after.split()
+    start = 0
+    while start < min(len(left), len(right)) and left[start] == right[start]:
+        start += 1
+    while len(left) > start and len(right) > start and left[-1] == right[-1]:
+        left.pop()
+        right.pop()
+    return signature([left[start:], right[start:]])
+
+
 def protected(source, draft, approved, cfg, doc, skeleton):
     declared = fidelity.declared_for(cfg, doc)
     items = fidelity.extract_items(source, cfg, declared, skeleton)
@@ -87,6 +99,7 @@ def inspect(manifest, *, pins=None, holdout=None):
     require(cfg.get("skeletons_dir"), "A fact skeleton is required.")
     rows = data["rows"]
     require(isinstance(rows, list) and rows, "No redlines provided.")
+
     def current_scope():
         paths = [config, local(root, data["profile"]), local(root, data["audience"])]
         require(len(set(paths)) == 3 and all(p.read_bytes().strip() for p in paths),
@@ -159,7 +172,7 @@ def inspect(manifest, *, pins=None, holdout=None):
             checks[rid] = "held out"
         else:
             checks[rid] = "matched"
-            eligible[rule].add((doc, identity(source)))
+            eligible[rule].add((doc, identity(source), edit_signature(before, after)))
         require(hashes == [digest(path.read_bytes()) for path in files], "Evidence changed during check.")
 
     require(scope == current_scope() and data == read(manifest), "Round changed during check.")
@@ -169,10 +182,17 @@ def inspect(manifest, *, pins=None, holdout=None):
     for row in rows:
         if checks[row["id"]] == "matched" and row["document"] in disallowed:
             checks[row["id"]] = "mixed document"
-    counts = {rule: len({key for doc, key in eligible[rule] if doc not in disallowed})
-              for rule in sorted({row["rule"] for row in rows})}
+    counts = {}
+    inconsistent = set()
+    for rule in sorted({row["rule"] for row in rows}):
+        edits = {(source_id, edit) for doc, source_id, edit in eligible[rule] if doc not in disallowed}
+        if len({edit for _, edit in edits}) > 1:
+            inconsistent.add(rule)
+        counts[rule] = len({source_id for source_id, _ in edits})
     return {"checks": checks, "independent_sources": counts,
-            "review_only": [rule for rule, count in counts.items() if rule not in blocked and count >= 2]}
+            "inconsistent_edits": sorted(inconsistent),
+            "review_only": [rule for rule, count in counts.items()
+                            if rule not in blocked | inconsistent and count >= 2]}
 
 
 def main(argv=None):

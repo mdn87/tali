@@ -32,7 +32,7 @@ When the user wants different depth or length, treat the outputs as audience edi
 
 7. **Redline intake.** When marked-up feedback comes back, classify each item on a `references/redline-intake-template.md` sheet before editing anything: fact correction (fix in the source, then re-run affected voice passes — never patch a voice copy directly), voice-rule change (update the voice spec, re-run its pass), or one-off phrasing (fix in the voice copy only if it does not touch the fidelity list). The source of truth is the source prose plus the voice specs — voice copies are always regenerable.
 
-When considering reuse of approved phrasing across documents, see the [optional redline check](../../docs/redline-check.md). Keep client conventions local and separate factual corrections from style. A match only identifies a choice for editorial review.
+When considering reuse of approved phrasing across documents, see the [optional redline check](../../docs/redline-check.md). Keep client conventions local and separate factual corrections from style. Inspect both edits for a change in meaning even when the same wording recurs. A match only identifies a choice for editorial review.
 
 ## Invariants
 

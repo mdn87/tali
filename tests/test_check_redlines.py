@@ -125,6 +125,23 @@ class RedlineTest(unittest.TestCase):
         self.capture()
         self.assertEqual(self.check()["review_only"], [])
 
+    def test_same_label_cannot_join_a_meaning_change_to_a_style_edit(self):
+        self.put("draft/1.md", "Item 1 skips 25 seconds only when online.")
+        self.capture()
+        result = self.check()
+        self.assertEqual(result["inconsistent_edits"], ["remove-preamble"])
+        self.assertEqual(result["review_only"], [])
+        self.assertNotIn("skips", json.dumps(result))
+
+    def test_two_exact_replacements_with_different_surrounding_text(self):
+        for n in (1, 2):
+            self.put(f"draft/{n}.md", f"Item {n} waits for 25 seconds only when online.")
+        self.capture()
+        self.assertEqual(self.check()["review_only"], ["remove-preamble"])
+        self.put("draft/1.md", "Item 1 waits about 25 seconds only when online.")
+        self.capture()
+        self.assertEqual(self.check()["review_only"], [])
+
     def test_replay_identical_rows_once_and_refuse_conflicts(self):
         self.capture()
         initial = self.check()
