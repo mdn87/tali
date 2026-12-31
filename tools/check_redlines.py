@@ -101,7 +101,7 @@ def _parse_utc(value, label):
     return dt.astimezone(timezone.utc)
 
 
-def inspect(manifest, *, pins=None, holdout=None, as_of=None):
+def inspect(manifest, *, pins=None, holdout=None, as_of=None, pilot=False):
     require((pins is None) == (holdout is None), "Expected both pins and a held-out source.")
     cutoff_dt = _parse_utc(as_of, "as_of") if as_of is not None else None
     if pins is not None:
@@ -114,6 +114,9 @@ def inspect(manifest, *, pins=None, holdout=None, as_of=None):
     require(data["coverage"] == "full", "Only full-coverage rounds are supported.")
     voice = identifier(data["voice"])
     voice_version = identifier(data["voice_version"]) if "voice_version" in data else ""
+    if pilot:
+        require(voice_version, "Pilot rounds require a voice version.")
+        require(pins is None or cutoff_dt is not None, "Pilot comparisons require an as-of cutoff.")
     config = local(root, "tali.fidelity.json")
     read(config)  # also reject duplicate fields in the existing fidelity config
     cfg = fidelity.load_config(str(config))
@@ -156,7 +159,7 @@ def inspect(manifest, *, pins=None, holdout=None, as_of=None):
         held = identity(source_file(holdout))
     pairs, checks = {}, {}
     blocked, disallowed = set(), set()
-    withdrawn_ids = set()
+    withdrawals = {}
     seen, sources = {}, {}
     subjects = {}
     eligible = defaultdict(set)
@@ -175,18 +178,20 @@ def inspect(manifest, *, pins=None, holdout=None, as_of=None):
         source_id = sources[rid] = identity(source)
         subjects[rid] = signature([rule, doc])
         require(row["class"] in CLASSES and row["status"] in STATES, "Unrecognized class or status.")
-        if row["status"] == "withdrawn":
-            withdrawn_ids.add(rid)
-        if row["status"] in {"withdrawn", "contradicted", "declined"} or row["class"] == "declined":
-            blocked.add(rule)
-        # Bi-temporal cutoff (F06): admit row for style recurrence ONLY when BOTH effective_at and recorded_at <= cutoff.
+        # Only withdrawal crosses the historical cutoff unconditionally.
         eff_dt = _parse_utc(row["effective_at"], "effective_at") if "effective_at" in row else None
         rec_dt = _parse_utc(row["recorded_at"], "recorded_at") if "recorded_at" in row else None
+        if row["status"] == "withdrawn":
+            withdrawals[rid] = signature([scope, subjects[rid], row])
+        elif pilot:
+            require(eff_dt is not None and rec_dt is not None, "Pilot rows require both timestamps.")
         if cutoff_dt is not None and row["status"] != "withdrawn":
             require(eff_dt is not None and rec_dt is not None, "Bi-temporal cutoff requires effective_at and recorded_at.")
             if eff_dt > cutoff_dt or rec_dt > cutoff_dt:
                 checks[rid] = "after cutoff"
                 continue
+        if row["status"] in {"withdrawn", "contradicted", "declined"} or row["class"] == "declined":
+            blocked.add(rule)
         if row["class"] != "voice-rule change" or row["status"] != "approved":
             disallowed.add(source_id)
             checks[rid] = "excluded"
@@ -237,7 +242,7 @@ def inspect(manifest, *, pins=None, holdout=None, as_of=None):
         if len({edit for _, edit in edits}) > 1:
             inconsistent.add(rule)
         counts[rule] = len({source_id for source_id, _ in edits})
-    return {
+    result = {
         "checks": checks,
         "independent_sources": counts,
         "inconsistent_edits": sorted(inconsistent),
@@ -247,10 +252,20 @@ def inspect(manifest, *, pins=None, holdout=None, as_of=None):
         ],
         "withdrawal_lineage": {
             "scope": scope,
-            "withdrawn_ids": sorted(withdrawn_ids),
+            "withdrawn_ids": sorted(withdrawals),
             "blocked_rules": sorted(blocked),
+            "withdrawal_revisions": withdrawals,
         },
     }
+    if pilot:
+        # Mechanical recurrence is a review question, never a promotion verdict.
+        result["pilot"] = {
+            "unique_redlines": len(checks),
+            "check_counts": dict(Counter(checks.values())),
+            "recurring_rules": len(result["review_only"]),
+            "scope_matches": scope == pins["scope"],
+        }
+    return result
 
 
 def main(argv=None):
@@ -261,6 +276,8 @@ def main(argv=None):
     mode.add_argument("--pins", type=Path, help="Previously captured JSON pins")
     parser.add_argument("--holdout", help="Source document being considered, excluded from recurrence")
     parser.add_argument("--as-of", dest="as_of", default=None, help="Optional bi-temporal UTC cutoff timestamp")
+    parser.add_argument("--pilot", action="store_true",
+                        help="Require a versioned round, timestamps and a cutoff for comparison")
     args = parser.parse_args(argv)
     if bool(args.pins) != bool(args.holdout):
         parser.error("Use --pins and --holdout together.")
@@ -270,6 +287,7 @@ def main(argv=None):
             pins=read(args.pins) if args.pins else None,
             holdout=args.holdout,
             as_of=args.as_of,
+            pilot=args.pilot,
         )
     except (OSError, LookupError, TypeError, AttributeError, ValueError, fidelity.ConfigError) as error:
         # Keep private source phrases and filenames out of error reports.
