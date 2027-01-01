@@ -48,3 +48,19 @@ The second command reads current evidence and excludes the proposed next source.
 - Decline, contradiction or withdrawal suspends that rule. Retain the row ID and set its status immediately. A changed revision cannot inherit approval or support a second rule on that document. A document-specific phrase missing from the source stops the check. Repair the evidence before trying again. Rerun before considering an example and discard previous reports. Do not restore older status records over withdrawals.
 - Checks cover mechanically testable skeleton items, declared phrases, numbers, code and URLs. They cannot establish author identity, verify the approval's meaning, detect every semantic change or prove the writing improved. Keep the ordinary fidelity, distinction and audience reviews.
 - Omit the check to return to the existing process. No training corpus, cross-workspace export or automatic reuse is created. Keep all local files under the original retention policy.
+
+## Evaluate a versioned pilot
+
+The optional `--pilot` flag distinguishes the pilot from exploratory checks of legacy rounds. Use the originally reviewed intake and pins. The intake must include an opaque `voice_version` for the round and timezone-aware `effective_at` and `recorded_at` timestamps for each active row. A withdrawal takes effect immediately, even for a historical check. Preserve it even if the original timestamps are missing.
+
+For a new, genuinely approved round, use `--pilot` on the ordinary capture command. Store its output with the review record once. Never regenerate pins or invent dates to make existing evidence qualify. To compare a held-out document, substitute its actual path and the freeze time recorded for that comparison.
+
+```sh
+python tools/check_redlines.py intake.json --pilot --pins pins.json --holdout policy/data-handling.md --as-of 2026-12-30T12:00:00Z
+```
+
+The `pilot` summary counts unique rows, reasons for exclusion and rules surviving the two-source minimum. Its counts describe mechanical eligibility only. Confirm the current scope matches the original pins. In a historical comparison, a later decline or contradiction cannot influence the earlier result. Withdrawn IDs have a per-row revision digest under `withdrawal_lineage.withdrawal_revisions`. Recheck current status before use. A digest identifies the observed record and cannot prove that a local file was never rolled back.
+
+Compare ordinary drafts with assisted drafts on the same held-out sources. Count repeat edits, paired wins, losses, ties and unknowns separately. Retain required qualifiers and check meaning independently. A factual regression stops the comparison. With no verified pairs, rates are undefined and the decision stays on hold. Never use test approvals, the handbook examples or a successful process exit as evidence of an editor's preferences.
+
+See the [controlled pilot results](redline-pilot-evaluation.md).
